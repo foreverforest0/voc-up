@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-cream: #F6F5EE;
+    --ink: #1A1A1A;
+    --lime: #DFFF00;
+    --pink: #FFD1DC;
+    --lavender: #E3D7FF;
+    --mint: #C7F9CC;
+    --blue: #BEE1E6;
+    --yellow: #FEF9C3;
+    --peach: #FDE2E4;
+  }
+
+  body {
+    background-color: var(--bg-cream);
+    color: var(--ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  h1, h2, h3, .font-serif-headline {
+    font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  }
+
+  .font-display {
+    font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  }
+
+  .font-mono-code {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+/* ── Custom Utilities ── */
+.neo-border {
+  border: 1.5px solid #1A1A1A;
+}
+
+.neo-border-thin {
+  border: 1px solid #1A1A1A;
+}
+
+.neo-shadow {
+  box-shadow: 3px 3px 0px #1A1A1A;
+}
+
+.neo-shadow-sm {
+  box-shadow: 2px 2px 0px #1A1A1A;
+}
+
+.neo-shadow-lg {
+  box-shadow: 5px 5px 0px #1A1A1A;
+}
+
+.neo-btn {
+  border: 1.5px solid #1A1A1A;
+  box-shadow: 3px 3px 0px #1A1A1A;
+  transition: all 0.15s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.neo-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #1A1A1A;
+}
+
+.neo-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #1A1A1A;
+}
+
+/* ── Marquee Animation ── */
+@keyframes marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 28s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+/* ── Custom scrollbar ── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #F6F5EE;
+}
+::-webkit-scrollbar-thumb {
+  background: #1A1A1A;
+  border-radius: 999px;
+  border: 2px solid #F6F5EE;
+}

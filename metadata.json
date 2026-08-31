@@ -1,0 +1,6 @@
+{
+  "name": "voc up!",
+  "description": "A playful, high-craft vocabulary laboratory for students and teachers with training workouts, multi-word phrase cards, and clean neo-brutalist pastel design.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
