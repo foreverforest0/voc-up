@@ -12,11 +12,18 @@ import {
   Sparkles,
   Award,
   Play,
+  FolderPlus,
+  Tag,
+  ChevronDown,
 } from 'lucide-react';
 import { Category, ExerciseType, UserProfile, WordEntry } from '../types';
 import { PhraseAddBox } from './PhraseAddBox';
 import { SmileyIcon } from './SmileyIcon';
 import { speakPhrase } from '../lib/speech';
+import { getSRSStatus } from '../lib/srs';
+import { CandyCategoryDropdown } from './CandyCategoryDropdown';
+import { CandyCategorySelector } from './CandyCategorySelector';
+import { Sparkle4Point, Starburst8Point } from './CandyPillBadge';
 
 interface TeacherDashboardProps {
   user: UserProfile;
@@ -27,6 +34,7 @@ interface TeacherDashboardProps {
   onSelectStudent: (studentId: string | null) => void;
   onAddPhrases: (entries: { en: string; ru: string; cat: string }[], targetStudentId?: string) => void;
   onDeleteWord: (wordId: string) => void;
+  onUpdateWordCategory: (wordId: string, newCategory: string) => void;
   onOpenCategoryModal: () => void;
   onStartTraining: (mode: ExerciseType, filteredWords?: WordEntry[], title?: string) => void;
   onAddStudent: (name: string, email: string) => void;
@@ -41,11 +49,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   onSelectStudent,
   onAddPhrases,
   onDeleteWord,
+  onUpdateWordCategory,
   onOpenCategoryModal,
   onStartTraining,
   onAddStudent,
 }) => {
-  const [selectedCat, setSelectedCat] = useState<string>('Phrasal Verbs');
+  const [selectedCat, setSelectedCat] = useState<string>('');
   const [tableSearch, setTableSearch] = useState('');
   const [filterCat, setFilterCat] = useState<string>('All');
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
@@ -56,12 +65,21 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     return students.find(s => s.uid === selectedStudentId) || null;
   }, [students, selectedStudentId]);
 
-  // Words filtered for current view
+  // Words filtered for current view in unified vocabulary
   const displayedWords = useMemo(() => {
     return words.filter(w => {
-      // If a student is selected, show their words; otherwise show all words
+      // If a student is selected, show their words; otherwise show all words in the single master dictionary
       const matchesStudent = selectedStudentId ? w.studentId === selectedStudentId : true;
-      const matchesCat = filterCat === 'All' ? true : (w.cat || 'General') === filterCat;
+
+      let matchesCat = true;
+      if (filterCat === 'All') {
+        matchesCat = true;
+      } else if (filterCat === 'Uncategorized') {
+        matchesCat = !w.cat || w.cat.trim() === '';
+      } else {
+        matchesCat = (w.cat || '') === filterCat;
+      }
+
       const matchesSearch =
         tableSearch.trim() === '' ||
         w.en.toLowerCase().includes(tableSearch.toLowerCase()) ||
@@ -87,9 +105,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   return (
     <div className="space-y-8">
       {/* ── TEACHER WORKOUT / TRAINING ARENA HERO BANNER ── */}
-      {/* "добавь режими тренировок и в учительскую версию" */}
       <div className="bg-[#1A1A1A] text-white neo-border rounded-3xl p-6 sm:p-8 neo-shadow-lg relative overflow-hidden">
-        {/* Background decorative vector shapes (No emojis!) */}
+        {/* Background decorative vector shapes */}
         <div className="absolute -right-12 -top-12 w-48 h-48 rounded-full border-[3px] border-white/10 pointer-events-none" />
         <div className="absolute right-12 bottom-6 opacity-20 pointer-events-none hidden md:block">
           <SmileyIcon size={120} color="#DFFF00" />
@@ -98,15 +115,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         <div className="relative z-10 max-w-2xl">
           <div className="inline-flex items-center gap-2 bg-[#DFFF00] text-[#1A1A1A] text-[11px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full neo-border-thin mb-4">
             <Zap className="w-3.5 h-3.5" />
-            Teacher Mode Active
+            Кабинет преподавателя
           </div>
 
           <h2 className="font-serif-headline text-3xl sm:text-4xl font-bold tracking-tight text-white mb-2">
-            Classroom & Training <span className="italic text-[#DFFF00]">Studio</span>
+            Студия лексики и <span className="italic text-[#DFFF00]">тренировок</span>
           </h2>
           <p className="text-sm text-white/70 leading-relaxed mb-6 font-normal">
-            Run interactive vocabulary workouts with students or test your phrase decks live.
-            Select any exercise to launch full-screen training mode.
+            Единый словарь всей группы. Запускайте тренировки с учениками, добавляйте выражения с автопереводом и распределяйте категории вручную.
           </p>
 
           {/* Quick 4 Workout Launchers */}
@@ -114,52 +130,51 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             {[
               {
                 mode: 'listen' as ExerciseType,
-                title: 'Listen & Spell',
-                bg: 'bg-[#FFD1DC]',
-                desc: 'Audio pronunciation drill',
+                title: 'listen and spell',
+                bg: '#FFD1DC',
+                icon: <Sparkle4Point size={18} color="#1A1A1A" />,
               },
               {
                 mode: 'write' as ExerciseType,
-                title: 'Translate Recall',
-                bg: 'bg-[#FEF9C3]',
-                desc: 'Russian to English recall',
+                title: 'translate',
+                bg: '#FEF9C3',
+                icon: <Starburst8Point size={18} color="#1A1A1A" />,
               },
               {
                 mode: 'match' as ExerciseType,
-                title: 'Match Connect',
-                bg: 'bg-[#C7F9CC]',
-                desc: 'Tile pairing challenge',
+                title: 'match',
+                bg: '#C7F9CC',
+                icon: <Sparkle4Point size={18} color="#1A1A1A" />,
               },
               {
                 mode: 'talk' as ExerciseType,
-                title: '1-Min Talk',
-                bg: 'bg-[#E3D7FF]',
-                desc: '60s speaking prompt',
+                title: '1-min talk',
+                bg: '#E3D7FF',
+                icon: <Starburst8Point size={18} color="#1A1A1A" />,
               },
             ].map(ex => (
               <button
                 key={ex.mode}
+                type="button"
                 onClick={() => {
                   const targetList = selectedStudentId
                     ? words.filter(w => w.studentId === selectedStudentId)
                     : words;
                   const title = selectedStudent
-                    ? `${selectedStudent.name}'s Workout`
-                    : 'Master Library Workout';
+                    ? `Тренировка: ${selectedStudent.name}`
+                    : 'Общая тренировка словаря';
                   onStartTraining(ex.mode, targetList, title);
                 }}
-                className={`neo-btn p-3.5 rounded-2xl ${ex.bg} text-[#1A1A1A] text-left flex flex-col justify-between group transition-all`}
+                style={{ backgroundColor: ex.bg }}
+                className="p-4 sm:p-5 rounded-2xl text-[#1A1A1A] text-left flex flex-col justify-between min-h-[96px] border-0 transition-all duration-200 cursor-pointer hover:scale-[1.03] active:scale-[0.98] shadow-xs select-none group"
               >
-                <div>
-                  <div className="w-7 h-7 rounded-lg bg-white neo-border-thin flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
-                    <Play className="w-3.5 h-3.5 text-[#1A1A1A] fill-[#1A1A1A]" />
-                  </div>
-                  <div className="font-extrabold text-xs uppercase tracking-tight leading-tight">
-                    {ex.title}
+                <div className="flex items-center justify-start mb-3">
+                  <div className="p-1 rounded-full group-hover:scale-110 transition-transform">
+                    {ex.icon}
                   </div>
                 </div>
-                <div className="text-[10px] text-[#1A1A1A]/70 font-semibold mt-2">
-                  {ex.desc}
+                <div className="font-bold text-sm sm:text-base text-[#1A1A1A] tracking-tight leading-snug">
+                  {ex.title}
                 </div>
               </button>
             ))}
@@ -173,7 +188,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           <div className="flex items-center gap-2.5">
             <Users className="w-5 h-5 text-[#1A1A1A]" />
             <h3 className="font-serif-headline text-2xl font-bold text-[#1A1A1A]">
-              Student Roster
+              Список учеников
             </h3>
           </div>
 
@@ -186,14 +201,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   : 'bg-[#FAF8F5] text-[#1A1A1A] hover:bg-[#F6F5EE]'
               }`}
             >
-              All Students ({words.length} words)
+              Все ученики ({words.length} слов)
             </button>
             <button
               onClick={() => setShowAddStudentModal(true)}
               className="neo-btn px-3 py-1.5 rounded-xl bg-[#DFFF00] text-[#1A1A1A] text-xs font-bold uppercase tracking-wider flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add Student
+              + Добавить ученика
             </button>
           </div>
         </div>
@@ -232,12 +247,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </div>
                   </div>
                   <span className="text-[11px] font-extrabold uppercase bg-white px-2.5 py-1 rounded-full neo-border-thin whitespace-nowrap shrink-0">
-                    {studentWordCount} {studentWordCount === 1 ? 'word' : 'words'}
+                    {studentWordCount} слов
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-[#1A1A1A]/70 pt-2 border-t border-[#1A1A1A]/10">
-                  <span>{isSelected ? '✓ Currently Selected' : 'Click to view & add'}</span>
+                  <span>{isSelected ? '✓ Выбран' : 'Нажмите для просмотра'}</span>
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </div>
               </div>
@@ -246,14 +261,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         </div>
       </div>
 
-      {/* ── WORD ADDING BOX (with Pleasant Russian Font & Multi-word Single Card Engine) ── */}
+      {/* ── WORD ADDING BOX (with Smart Auto-Translate & Optional Manual Category) ── */}
       <PhraseAddBox
         categories={categories}
         selectedCategory={selectedCat}
         onSelectCategory={setSelectedCat}
         onAddPhrases={handleAddSubmit}
         onOpenCategoryModal={onOpenCategoryModal}
-        targetStudentName={selectedStudent ? selectedStudent.name : 'Master Class Library'}
+        targetStudentName={selectedStudent ? selectedStudent.name : 'Единый словарь всей группы'}
       />
 
       {/* ── VOCABULARY MANAGEMENT TABLE ── */}
@@ -261,10 +276,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
             <h3 className="font-serif-headline text-2xl font-bold text-[#1A1A1A]">
-              Phrases & Vocabulary Library
+              Единый словарь выражений ({displayedWords.length})
             </h3>
             <p className="text-xs text-[#1A1A1A]/60 font-semibold uppercase tracking-wider">
-              {selectedStudent ? `Showing cards for: ${selectedStudent.name}` : 'Showing all cards in database'}
+              {selectedStudent ? `Карточки ученика: ${selectedStudent.name}` : 'Все слова и фразы в базе'}
             </p>
           </div>
 
@@ -276,34 +291,42 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 type="text"
                 value={tableSearch}
                 onChange={e => setTableSearch(e.target.value)}
-                placeholder="Search phrase or Russian..."
+                placeholder="Поиск слова или перевода..."
                 className="bg-[#FAF8F5] neo-border-thin rounded-xl pl-9 pr-3 py-1.5 text-xs font-semibold text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#DFFF00]"
               />
             </div>
-
-            {/* Category Filter */}
-            <select
-              value={filterCat}
-              onChange={e => setFilterCat(e.target.value)}
-              className="bg-[#FAF8F5] neo-border-thin rounded-xl px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#1A1A1A] focus:outline-none cursor-pointer"
-            >
-              <option value="All">All Categories</option>
-              {categories.map(c => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
           </div>
+        </div>
+
+        {/* Category Filter Pills (Modern Candy Pills) */}
+        <div className="mb-5 pb-4 border-b border-[#1A1A1A]/10">
+          <CandyCategorySelector
+            categories={categories}
+            selectedCategory={filterCat === 'All' ? '' : filterCat === 'Uncategorized' ? '__none__' : filterCat}
+            onSelectCategory={(catName) => {
+              if (!catName) {
+                setFilterCat('All');
+              } else if (catName === '__none__') {
+                setFilterCat('Uncategorized');
+              } else {
+                setFilterCat(catName);
+              }
+            }}
+            onOpenCategoryModal={onOpenCategoryModal}
+            allLabel="Все категории"
+            showAllOption={true}
+            showAddButton={true}
+            size="sm"
+          />
         </div>
 
         {/* Table Content */}
         {displayedWords.length === 0 ? (
           <div className="text-center py-12 border-2 border-dashed border-[#1A1A1A]/20 rounded-2xl">
             <SmileyIcon size={40} color="#FFD1DC" className="mx-auto mb-2" />
-            <p className="text-sm font-bold text-[#1A1A1A]">No phrases found</p>
+            <p className="text-sm font-bold text-[#1A1A1A]">Слова не найдены</p>
             <p className="text-xs text-[#1A1A1A]/60 mt-1">
-              Add phrases above to expand this vocabulary collection.
+              Добавьте новые выражения в форме выше.
             </p>
           </div>
         ) : (
@@ -311,16 +334,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="border-b-2 border-[#1A1A1A] text-[11px] font-extrabold uppercase tracking-widest text-[#1A1A1A]/60">
-                  <th className="py-3 px-4 min-w-[200px]">English Expression</th>
-                  <th className="py-3 px-4 min-w-[200px]">Russian Translation</th>
-                  <th className="py-3 px-4 whitespace-nowrap min-w-[160px]">Deck Category</th>
-                  <th className="py-3 px-4 whitespace-nowrap min-w-[140px]">Assigned Student</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap w-20">Actions</th>
+                  <th className="py-3 px-4 min-w-[180px]">Английское выражение</th>
+                  <th className="py-3 px-4 min-w-[180px]">Русский перевод</th>
+                  <th className="py-3 px-4 whitespace-nowrap min-w-[150px]">Категория</th>
+                  <th className="py-3 px-4 whitespace-nowrap min-w-[140px]">Интервал (SRS)</th>
+                  <th className="py-3 px-4 whitespace-nowrap min-w-[130px]">Ученик</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap w-16">Действия</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1A1A1A]/10 text-sm">
                 {displayedWords.map(w => {
                   const assigned = students.find(s => s.uid === w.studentId);
+                  const srsStatus = getSRSStatus(w);
                   return (
                     <tr key={w.id} className="hover:bg-[#FAF8F5] transition-colors group">
                       {/* English Phrase */}
@@ -330,7 +355,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                           <button
                             onClick={() => speakPhrase(w.en)}
                             className="p-1 rounded-md hover:bg-[#DFFF00] text-[#1A1A1A]/60 hover:text-[#1A1A1A] transition-colors shrink-0"
-                            title="Pronounce phrase"
+                            title="Послушать произношение"
                           >
                             <Volume2 className="w-3.5 h-3.5" />
                           </button>
@@ -342,11 +367,30 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         {w.ru}
                       </td>
 
-                      {/* Category Badge - Single Line Pill */}
+                      {/* Manual Category Selector (Candy Pill Dropdown) */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className="inline-flex items-center text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full neo-border-thin bg-[#FAF8F5] text-[#1A1A1A] whitespace-nowrap">
-                          {w.cat || 'General'}
-                        </span>
+                        <CandyCategoryDropdown
+                          currentCategory={w.cat}
+                          categories={categories}
+                          onSelectCategory={(newCat) => onUpdateWordCategory(w.id, newCat)}
+                          onOpenCategoryModal={onOpenCategoryModal}
+                          size="sm"
+                        />
+                      </td>
+
+                      {/* SRS Interval Pill */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="px-2 py-0.5 rounded-md neo-border-thin font-extrabold text-[10px] uppercase tracking-wider"
+                            style={{ backgroundColor: srsStatus.badgeColor }}
+                          >
+                            {srsStatus.label}
+                          </span>
+                          <span className="text-[11px] text-[#1A1A1A]/60 font-semibold">
+                            {srsStatus.nextDueText}
+                          </span>
+                        </div>
                       </td>
 
                       {/* Student Badge */}
@@ -360,7 +404,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             {assigned.name}
                           </span>
                         ) : (
-                          <span className="text-xs text-[#1A1A1A]/50 italic whitespace-nowrap">Master Deck</span>
+                          <span className="text-xs text-[#1A1A1A]/50 italic whitespace-nowrap">Общий словарь</span>
                         )}
                       </td>
 
@@ -369,7 +413,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         <button
                           onClick={() => onDeleteWord(w.id)}
                           className="p-1.5 rounded-lg text-[#1A1A1A]/40 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete phrase"
+                          title="Удалить слово"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -388,37 +432,37 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         <div className="fixed inset-0 z-50 bg-[#1A1A1A]/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#FAF8F5] neo-border rounded-3xl p-6 sm:p-8 max-w-md w-full neo-shadow-lg animate-fadeIn">
             <h3 className="font-serif-headline text-2xl font-bold text-[#1A1A1A] mb-2">
-              Add New Student
+              Добавить нового ученика
             </h3>
             <p className="text-xs text-[#1A1A1A]/60 mb-5">
-              Register a student profile to assign custom vocabulary cards.
+              Создайте профиль ученика, чтобы назначать ему персональные карточки лексики.
             </p>
 
             <form onSubmit={handleStudentCreate} className="space-y-4">
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-wider text-[#1A1A1A]/60 block mb-1">
-                  Full Name
+                  Имя и фамилия
                 </label>
                 <input
                   type="text"
                   required
                   value={newStudentName}
                   onChange={e => setNewStudentName(e.target.value)}
-                  placeholder="e.g. Maria Ivanova"
+                  placeholder="например: Дарья Романова"
                   className="w-full bg-white neo-border rounded-xl p-3 text-sm font-semibold text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#DFFF00]"
                 />
               </div>
 
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-wider text-[#1A1A1A]/60 block mb-1">
-                  Email Address
+                  Email адрес
                 </label>
                 <input
                   type="email"
                   required
                   value={newStudentEmail}
                   onChange={e => setNewStudentEmail(e.target.value)}
-                  placeholder="e.g. maria@example.com"
+                  placeholder="например: daria@example.com"
                   className="w-full bg-white neo-border rounded-xl p-3 text-sm font-semibold text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#DFFF00]"
                 />
               </div>
@@ -428,14 +472,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   type="submit"
                   className="neo-btn flex-1 py-3 bg-[#DFFF00] font-bold text-sm text-[#1A1A1A] rounded-xl"
                 >
-                  Create Student
+                  Создать профиль
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowAddStudentModal(false)}
                   className="neo-btn flex-1 py-3 bg-white font-bold text-sm text-[#1A1A1A] rounded-xl hover:bg-[#FAF8F5]"
                 >
-                  Cancel
+                  Отмена
                 </button>
               </div>
             </form>

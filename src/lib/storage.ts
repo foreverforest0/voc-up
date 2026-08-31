@@ -223,3 +223,11 @@ export function getStoredCategories(): Category[] {
 export function saveStoredCategories(categories: Category[]): void {
   localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
 }
+
+export function updateStoredWordCategory(wordId: string, newCat: string): WordEntry[] {
+  const current = getStoredWords();
+  const updated = current.map(w => (w.id === wordId ? { ...w, cat: newCat } : w));
+  saveStoredWords(updated);
+  return updated;
+}
+

@@ -8,10 +8,12 @@ import {
   Layers,
   Sparkles,
   BookOpen,
+  Flame,
 } from 'lucide-react';
 import {
   Category,
   ExerciseType,
+  StreakData,
   UserProfile,
   WordEntry,
 } from './types';
@@ -25,6 +27,12 @@ import {
   saveStoredWords,
   setActiveUser,
 } from './lib/storage';
+import {
+  getStoredStreakData,
+  recordDailyWorkoutCompletion,
+  saveStoredStreakData,
+  sendDailyReminderNotification,
+} from './lib/srs';
 import { AuthView } from './components/AuthView';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { StudentDashboard } from './components/StudentDashboard';
@@ -39,8 +47,9 @@ export default function App() {
   const [students, setStudents] = useState<UserProfile[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [streakData, setStreakData] = useState<StreakData>(() => getStoredStreakData('guest'));
 
-  // Training Arena Modal State (Available for BOTH teachers and students!)
+  // Training Arena Modal State
   const [trainingState, setTrainingState] = useState<{
     isOpen: boolean;
     mode: ExerciseType;
@@ -48,9 +57,9 @@ export default function App() {
     title: string;
   }>({
     isOpen: false,
-    mode: 'listen',
+    mode: 'daily7',
     words: [],
-    title: 'Workout Arena',
+    title: 'Ежедневная тренировка (7 слов)',
   });
 
   // Category Modal State
@@ -67,11 +76,30 @@ export default function App() {
     setWords(storedWords);
     setStudents(storedStudents);
     setCategories(storedCategories);
+
+    if (user) {
+      const sData = getStoredStreakData(user.uid);
+      setStreakData(sData);
+
+      // Check if notifications are enabled and words need review
+      if (sData.notificationsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+        const studentWords = storedWords.filter(w => w.studentId === user.uid || !w.studentId);
+        const dueCount = studentWords.filter(w => {
+          const srs = (w as any).srs;
+          return srs && srs.nextReviewDate <= Date.now();
+        }).length;
+        if (dueCount > 0) {
+          sendDailyReminderNotification(dueCount);
+        }
+      }
+    }
   }, []);
 
   const handleLogin = (user: UserProfile) => {
     setCurrentUserState(user);
     setActiveUser(user);
+    const sData = getStoredStreakData(user.uid);
+    setStreakData(sData);
 
     // If a new student logged in, ensure they are in the students list
     if (user.role === 'student') {
@@ -129,6 +157,20 @@ export default function App() {
     saveStoredWords(updated);
   };
 
+  // Update a word directly (for SRS Spaced Repetition reviews)
+  const handleUpdateWord = (updatedWord: WordEntry) => {
+    const updated = words.map(w => (w.id === updatedWord.id ? updatedWord : w));
+    setWords(updated);
+    saveStoredWords(updated);
+  };
+
+  // Update a word's category manually
+  const handleUpdateWordCategory = (wordId: string, newCategory: string) => {
+    const updated = words.map(w => (w.id === wordId ? { ...w, cat: newCategory } : w));
+    setWords(updated);
+    saveStoredWords(updated);
+  };
+
   // Add Category
   const handleAddCategory = (category: Category) => {
     const updated = [...categories, category];
@@ -153,6 +195,19 @@ export default function App() {
     saveStoredStudents(updated);
   };
 
+  // Complete Daily 7 Workout callback
+  const handleCompleteDailyWorkout = (completedWordIds: string[]) => {
+    const studentId = currentUser?.uid || 'guest';
+    const updatedStreak = recordDailyWorkoutCompletion(studentId, completedWordIds);
+    setStreakData(updatedStreak);
+  };
+
+  const handleUpdateStreakData = (data: StreakData) => {
+    setStreakData(data);
+    const studentId = currentUser?.uid || 'guest';
+    saveStoredStreakData(studentId, data);
+  };
+
   // Open Training Arena for either teacher or student
   const handleStartTraining = (
     mode: ExerciseType,
@@ -164,7 +219,7 @@ export default function App() {
       isOpen: true,
       mode,
       words: targetPool,
-      title: title || (currentUser?.role === 'teacher' ? 'Teacher Workout' : 'Student Workout'),
+      title: title || (currentUser?.role === 'teacher' ? 'Тренировка учителя' : 'Тренировка ученика'),
     });
   };
 
@@ -189,46 +244,54 @@ export default function App() {
               <div className="font-serif-headline text-2xl font-bold tracking-tight text-[#1A1A1A] flex items-center gap-1.5 leading-none">
                 <span>voc up!</span>
                 <span className="text-[10px] font-sans font-extrabold uppercase tracking-widest bg-[#1A1A1A] text-[#DFFF00] px-2 py-0.5 rounded-full">
-                  LAB
+                  ANKI
                 </span>
               </div>
               <span className="text-[10px] text-[#1A1A1A]/60 font-semibold uppercase tracking-wider hidden sm:inline">
-                vocabulary & training studio
+                интервальное повторение & словарь
               </span>
             </div>
           </div>
 
           {/* Center / Right Control Strip */}
           <div className="flex items-center gap-3">
-            {/* Quick Workout Button (Available in header for both roles) */}
+            {/* Streak flame badge in header */}
+            {currentUser.role === 'student' && (
+              <div className="hidden sm:flex items-center gap-1.5 bg-[#FFD1DC] neo-border-thin px-3 py-1.5 rounded-xl font-mono-code font-bold text-xs text-rose-950">
+                <Flame className="w-4 h-4 text-rose-600 fill-rose-500" />
+                <span>{streakData.currentStreak} {streakData.currentStreak === 1 ? 'день' : 'дней'}</span>
+              </div>
+            )}
+
+            {/* Quick Daily 7 Workout Button in Header */}
             <button
-              onClick={() => handleStartTraining('listen', words, 'Rapid Workout')}
-              className="neo-btn bg-[#DFFF00] text-[#1A1A1A] px-3.5 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5"
-              title="Launch Training Workout"
+              onClick={() => handleStartTraining('daily7', words, '⚡ Ежедневная тренировка (7 слов)')}
+              className="neo-btn bg-[#DFFF00] text-[#1A1A1A] px-3.5 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:scale-102 transition-transform"
+              title="Запустить ежедневную тренировку"
             >
               <Zap className="w-3.5 h-3.5 fill-[#1A1A1A]" />
-              <span className="hidden sm:inline">Start Workout</span>
+              <span className="hidden sm:inline">7 слов на сегодня</span>
             </button>
 
             {/* Role Switcher Pill */}
             <button
               onClick={handleToggleRole}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider neo-border-thin flex items-center gap-1.5 transition-all ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider neo-border-thin flex items-center gap-1.5 transition-all cursor-pointer ${
                 currentUser.role === 'teacher'
                   ? 'bg-[#E3D7FF] text-[#1A1A1A] neo-shadow-sm'
                   : 'bg-[#FFD1DC] text-[#1A1A1A] neo-shadow-sm'
               }`}
-              title="Switch role view"
+              title="Переключить роль"
             >
               {currentUser.role === 'teacher' ? (
                 <>
                   <GraduationCap className="w-3.5 h-3.5" />
-                  <span>Teacher</span>
+                  <span>Учитель</span>
                 </>
               ) : (
                 <>
                   <User className="w-3.5 h-3.5" />
-                  <span>Student</span>
+                  <span>Ученик</span>
                 </>
               )}
             </button>
@@ -246,8 +309,8 @@ export default function App() {
               </span>
               <button
                 onClick={handleLogout}
-                className="p-1.5 rounded-lg text-[#1A1A1A]/60 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                title="Sign out"
+                className="p-1.5 rounded-lg text-[#1A1A1A]/60 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                title="Выйти"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -268,6 +331,7 @@ export default function App() {
             onSelectStudent={setSelectedStudentId}
             onAddPhrases={handleAddPhrases}
             onDeleteWord={handleDeleteWord}
+            onUpdateWordCategory={handleUpdateWordCategory}
             onOpenCategoryModal={() => setIsCategoryModalOpen(true)}
             onStartTraining={handleStartTraining}
             onAddStudent={handleAddStudent}
@@ -277,7 +341,12 @@ export default function App() {
             user={currentUser}
             words={words}
             categories={categories}
+            streakData={streakData}
+            onUpdateStreakData={handleUpdateStreakData}
             onAddPhrases={entries => handleAddPhrases(entries, currentUser.uid)}
+            onUpdateWordCategory={handleUpdateWordCategory}
+            onUpdateWord={handleUpdateWord}
+            onDeleteWord={handleDeleteWord}
             onOpenCategoryModal={() => setIsCategoryModalOpen(true)}
             onStartTraining={handleStartTraining}
           />
@@ -289,10 +358,10 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <span className="font-serif-headline text-lg font-bold text-[#1A1A1A]">voc up!</span>
-            <span className="text-[11px] font-mono-code text-[#1A1A1A]/50">v2.4</span>
+            <span className="text-[11px] font-mono-code text-[#1A1A1A]/50">v2.5</span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-xs">Botanical Neo-Brutalist Vocabulary Lab</span>
+            <span className="text-xs">Botanical Neo-Brutalist Vocabulary & Spaced Repetition Lab</span>
             <SmileyIcon size={18} color="#DFFF00" />
           </div>
         </div>
@@ -305,6 +374,8 @@ export default function App() {
           categories={categories}
           initialMode={trainingState.mode}
           titlePrefix={trainingState.title}
+          onUpdateWord={handleUpdateWord}
+          onCompleteDailyWorkout={handleCompleteDailyWorkout}
           onClose={() => setTrainingState(prev => ({ ...prev, isOpen: false }))}
         />
       )}

@@ -6,11 +6,16 @@ export interface ParsedPhrase {
 }
 
 const CYRILLIC_REGEX = /[а-яёА-ЯЁ]/;
+const LATIN_REGEX = /[a-zA-Z]/;
 
 /**
  * Parses a single line or text entry into an English phrase and Russian translation.
- * Handles multi-word English expressions (e.g. "to look for - искать", "come up with — придумывать")
- * as a single unified phrase card.
+ * 
+ * Rules:
+ * 1. Hyphenated English words (e.g. "self-conscious", "well-being", "out-of-the-box")
+ *    are counted as ONE single English expression/card and NEVER split into two words.
+ * 2. Everything written in English is automatically treated as ONE unified lexical unit.
+ * 3. Everything written in Russian is placed in the translation field.
  */
 export function parsePhraseLine(line: string): ParsedPhrase {
   const trimmed = line.trim();
@@ -18,44 +23,47 @@ export function parsePhraseLine(line: string): ParsedPhrase {
     return { en: '', ru: '', original: line, isValid: false };
   }
 
-  // 1. Check for explicit delimiters: "-", "—", "–", ":", "=", "/", "\t"
-  const delimiterRegex = /\s*(?:—|–|-|:|=|—|\/|\t)\s*/;
-  
-  if (delimiterRegex.test(trimmed)) {
-    const parts = trimmed.split(delimiterRegex);
-    if (parts.length >= 2) {
-      const enCandidate = parts[0].trim();
-      const ruCandidate = parts.slice(1).join(' ').trim();
-      if (enCandidate && ruCandidate) {
-        return {
-          en: enCandidate,
-          ru: ruCandidate,
-          original: line,
-          isValid: true,
-        };
-      }
-    }
-  }
-
-  // 2. Fallback: Find the index of the first Cyrillic character.
-  // Everything before the first Cyrillic char is treated as the entire English multi-word phrase!
+  // Find where Russian (Cyrillic) begins
   const firstCyrillicIndex = trimmed.search(CYRILLIC_REGEX);
-  
+
+  // Case 1: Line contains Cyrillic characters
   if (firstCyrillicIndex > 0) {
-    const en = trimmed.substring(0, firstCyrillicIndex).trim();
-    const ru = trimmed.substring(firstCyrillicIndex).trim();
-    if (en && ru) {
+    let enPart = trimmed.slice(0, firstCyrillicIndex);
+    // Strip only the separator between the English phrase and the Russian translation
+    // (e.g. trailing " - ", " — ", " – ", " : ", " = ", " / ", "\t" or whitespace)
+    // Internal word hyphens (like in "self-conscious") are fully preserved!
+    enPart = enPart.replace(/\s*[-—–:=/|\t]\s*$/, '').trim();
+    const ruPart = trimmed.slice(firstCyrillicIndex).trim();
+
+    if (enPart && ruPart) {
       return {
-        en,
-        ru,
+        en: enPart,
+        ru: ruPart,
         original: line,
         isValid: true,
       };
     }
   }
 
-  // 3. If only English or only Russian is provided
-  if (CYRILLIC_REGEX.test(trimmed)) {
+  // Case 2: Explicit delimiter when both parts exist (e.g. English tab Russian, or colon)
+  const tabOrColon = trimmed.match(/^([^:\t]+)[:\t](.+)$/);
+  if (tabOrColon && tabOrColon[1] && tabOrColon[2]) {
+    const left = tabOrColon[1].trim();
+    const right = tabOrColon[2].trim();
+    const leftHasLatin = LATIN_REGEX.test(left);
+    const rightHasCyrillic = CYRILLIC_REGEX.test(right);
+    if (leftHasLatin && rightHasCyrillic) {
+      return {
+        en: left,
+        ru: right,
+        original: line,
+        isValid: true,
+      };
+    }
+  }
+
+  // Case 3: Only Cyrillic (Russian only)
+  if (firstCyrillicIndex === 0 || (CYRILLIC_REGEX.test(trimmed) && !LATIN_REGEX.test(trimmed))) {
     return {
       en: '',
       ru: trimmed,
@@ -64,6 +72,8 @@ export function parsePhraseLine(line: string): ParsedPhrase {
     };
   }
 
+  // Case 4: English only (entire string treated as 1 single lexical unit)
+  // Ready for smart auto-translation!
   return {
     en: trimmed,
     ru: '',
@@ -73,17 +83,19 @@ export function parsePhraseLine(line: string): ParsedPhrase {
 }
 
 /**
- * Parses multi-line text input into an array of phrase objects
+ * Parses multi-line text input into an array of phrase objects.
+ * Each line containing an English phrase is treated as a distinct lexical card.
  */
 export function parseBulkPhrases(rawText: string): ParsedPhrase[] {
   const lines = rawText.split('\n');
   const results: ParsedPhrase[] = [];
 
   for (const line of lines) {
-    const parsed = parsePhraseLine(line);
-    if (parsed.isValid || parsed.original.trim().length > 0) {
-      results.push(parsed);
-    }
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const parsed = parsePhraseLine(trimmed);
+    results.push(parsed);
   }
 
   return results;
