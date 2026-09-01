@@ -1,22 +1,44 @@
 import React, { useState } from 'react';
 import { ArrowRight, Sparkles, BookOpen, GraduationCap, User, Check, ShieldCheck } from 'lucide-react';
-import { UserProfile, UserRole } from '../types';
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
+} from 'firebase/auth';
+import { UserRole } from '../types';
 import { SmileyIcon } from './SmileyIcon';
 import { MarqueeTicker } from './MarqueeTicker';
+import { auth } from '../lib/firebase';
+import { upsertProfile } from '../lib/cloudStore';
 
-interface AuthViewProps {
-  onLogin: (user: UserProfile) => void;
+interface AuthViewProps {}
+
+function firebaseErrorMessage(error: any): string {
+  const code = error?.code || '';
+  const messages: Record<string, string> = {
+    'auth/invalid-credential': 'Неверный email или пароль.',
+    'auth/invalid-login-credentials': 'Неверный email или пароль.',
+    'auth/user-not-found': 'Пользователь с таким email не найден.',
+    'auth/wrong-password': 'Неверный пароль.',
+    'auth/email-already-in-use': 'Этот email уже зарегистрирован. Попробуйте войти.',
+    'auth/weak-password': 'Пароль должен содержать минимум 6 символов.',
+    'auth/invalid-email': 'Проверьте формат email.',
+    'auth/too-many-requests': 'Слишком много попыток. Попробуйте позже.',
+    'auth/network-request-failed': 'Нет соединения с Firebase.',
+  };
+  return messages[code] || error?.message || 'Не удалось выполнить вход. Попробуйте снова.';
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ onLogin }) => {
+export const AuthView: React.FC<AuthViewProps> = () => {
   const [tab, setTab] = useState<'signin' | 'signup'>('signup');
   const [role, setRole] = useState<UserRole>('student');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -30,39 +52,64 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLogin }) => {
       return;
     }
 
-    const newUser: UserProfile = {
-      uid: `usr-${Date.now()}`,
-      name: tab === 'signup' ? name.trim() : email.split('@')[0],
-      email: email.trim(),
-      role: role,
-      avatarBg: role === 'teacher' ? '#DFFF00' : '#FFD1DC',
-      createdAt: Date.now(),
-    };
-
-    onLogin(newUser);
+    setIsSubmitting(true);
+    try {
+      if (tab === 'signup') {
+        const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await updateProfile(credential.user, { displayName: name.trim() });
+        await upsertProfile({
+          uid: credential.user.uid,
+          name: name.trim(),
+          email: email.trim(),
+          role,
+          avatarBg: role === 'teacher' ? '#DFFF00' : '#FFD1DC',
+          createdAt: Date.now(),
+        });
+      } else {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      }
+      // onAuthStateChanged in App.tsx picks up the session from here.
+    } catch (err: any) {
+      setError(firebaseErrorMessage(err));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDemoTeacher = () => {
-    onLogin({
-      uid: 'teacher-main',
-      name: 'Elena Rostova',
-      email: 'teacher@vocup.io',
-      role: 'teacher',
-      avatarBg: '#DFFF00',
-      createdAt: Date.now(),
-    });
+  const handleDemo = async (demoRole: UserRole) => {
+    setError('');
+    setIsSubmitting(true);
+    const demoEmail = demoRole === 'teacher' ? 'demo-teacher@vocup.io' : 'demo-student@vocup.io';
+    const demoPassword = 'vocup-demo-2026';
+    const demoName = demoRole === 'teacher' ? 'Demo Teacher' : 'Demo Student';
+    try {
+      try {
+        await signInWithEmailAndPassword(auth, demoEmail, demoPassword);
+      } catch (signInErr: any) {
+        if (signInErr?.code === 'auth/user-not-found' || signInErr?.code === 'auth/invalid-credential') {
+          const credential = await createUserWithEmailAndPassword(auth, demoEmail, demoPassword);
+          await updateProfile(credential.user, { displayName: demoName });
+          await upsertProfile({
+            uid: credential.user.uid,
+            name: demoName,
+            email: demoEmail,
+            role: demoRole,
+            avatarBg: demoRole === 'teacher' ? '#DFFF00' : '#FFD1DC',
+            createdAt: Date.now(),
+          });
+        } else {
+          throw signInErr;
+        }
+      }
+    } catch (err: any) {
+      setError(firebaseErrorMessage(err));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDemoStudent = () => {
-    onLogin({
-      uid: 'student-anna',
-      name: 'Anna Smith',
-      email: 'anna@example.com',
-      role: 'student',
-      avatarBg: '#FFD1DC',
-      createdAt: Date.now(),
-    });
-  };
+  const handleDemoTeacher = () => handleDemo('teacher');
+  const handleDemoStudent = () => handleDemo('student');
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[#F6F5EE]">
@@ -263,9 +310,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLogin }) => {
 
               <button
                 type="submit"
-                className="neo-btn w-full py-3 rounded-xl bg-[#DFFF00] text-[#1A1A1A] font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2 mt-2"
+                disabled={isSubmitting}
+                className="neo-btn w-full py-3 rounded-xl bg-[#DFFF00] text-[#1A1A1A] font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2 mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <span>{tab === 'signup' ? `Join as ${role}` : 'Enter Studio'}</span>
+                <span>{isSubmitting ? 'Connecting…' : tab === 'signup' ? `Join as ${role}` : 'Enter Studio'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -278,16 +326,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLogin }) => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={handleDemoTeacher}
-                  className="neo-btn py-2 px-3 rounded-xl bg-[#E3D7FF] text-[#1A1A1A] text-xs font-bold flex items-center justify-center gap-1.5"
+                  className="neo-btn py-2 px-3 rounded-xl bg-[#E3D7FF] text-[#1A1A1A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span>Try as Teacher</span>
                 </button>
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={handleDemoStudent}
-                  className="neo-btn py-2 px-3 rounded-xl bg-[#C7F9CC] text-[#1A1A1A] text-xs font-bold flex items-center justify-center gap-1.5"
+                  className="neo-btn py-2 px-3 rounded-xl bg-[#C7F9CC] text-[#1A1A1A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <User className="w-3.5 h-3.5" />
                   <span>Try as Student</span>

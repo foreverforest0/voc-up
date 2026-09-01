@@ -10,6 +10,7 @@ import {
   BookOpen,
   Flame,
 } from 'lucide-react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   Category,
   ExerciseType,
@@ -17,20 +18,26 @@ import {
   UserProfile,
   WordEntry,
 } from './types';
+import { auth } from './lib/firebase';
 import {
-  getActiveUser,
-  getStoredCategories,
-  getStoredStudents,
-  getStoredWords,
-  saveStoredCategories,
-  saveStoredStudents,
-  saveStoredWords,
-  setActiveUser,
-} from './lib/storage';
+  deleteWordRemote,
+  getProfile,
+  saveCategory,
+  saveStreakRemote,
+  saveWord,
+  saveWordsBulk,
+  seedCategoriesIfEmpty,
+  seedStudentsIfEmpty,
+  seedWordsIfEmpty,
+  subscribeCategories,
+  subscribeStreak,
+  subscribeStudents,
+  subscribeWords,
+  upsertProfile,
+} from './lib/cloudStore';
 import {
   getStoredStreakData,
   recordDailyWorkoutCompletion,
-  saveStoredStreakData,
   sendDailyReminderNotification,
 } from './lib/srs';
 import { AuthView } from './components/AuthView';
@@ -42,6 +49,7 @@ import { MarqueeTicker } from './components/MarqueeTicker';
 import { SmileyIcon } from './components/SmileyIcon';
 
 export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
   const [words, setWords] = useState<WordEntry[]>([]);
   const [students, setStudents] = useState<UserProfile[]>([]);
@@ -65,60 +73,88 @@ export default function App() {
   // Category Modal State
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
 
-  // Load Initial Data from Storage
+  // ── Firebase Auth session + live Firestore data sync ──────────────────
+  // As soon as someone is signed in with Firebase, we load their profile and
+  // subscribe to the shared classroom data (words/students/categories) plus
+  // their personal streak doc. Any change made on another device streams in
+  // live via onSnapshot, so progress is always in sync across devices.
   useEffect(() => {
-    const user = getActiveUser();
-    const storedWords = getStoredWords();
-    const storedStudents = getStoredStudents();
-    const storedCategories = getStoredCategories();
+    let unsubWords: (() => void) | undefined;
+    let unsubStudents: (() => void) | undefined;
+    let unsubCategories: (() => void) | undefined;
+    let unsubStreak: (() => void) | undefined;
 
-    setCurrentUserState(user);
-    setWords(storedWords);
-    setStudents(storedStudents);
-    setCategories(storedCategories);
+    const unsubAuth = onAuthStateChanged(auth, async firebaseUser => {
+      // Tear down previous subscriptions on every auth change
+      unsubWords?.();
+      unsubStudents?.();
+      unsubCategories?.();
+      unsubStreak?.();
 
-    if (user) {
-      const sData = getStoredStreakData(user.uid);
-      setStreakData(sData);
-
-      // Check if notifications are enabled and words need review
-      if (sData.notificationsEnabled && 'Notification' in window && Notification.permission === 'granted') {
-        const studentWords = storedWords.filter(w => w.studentId === user.uid || !w.studentId);
-        const dueCount = studentWords.filter(w => {
-          const srs = (w as any).srs;
-          return srs && srs.nextReviewDate <= Date.now();
-        }).length;
-        if (dueCount > 0) {
-          sendDailyReminderNotification(dueCount);
-        }
+      if (!firebaseUser) {
+        setCurrentUserState(null);
+        setWords([]);
+        setStudents([]);
+        setCategories([]);
+        setAuthChecked(true);
+        return;
       }
-    }
+
+      try {
+        await Promise.all([seedWordsIfEmpty(), seedCategoriesIfEmpty(), seedStudentsIfEmpty()]);
+
+        let profile = await getProfile(firebaseUser.uid);
+        if (!profile) {
+          // Should not normally happen (AuthView writes the profile on signup),
+          // but guard against an existing Firebase Auth user with no profile doc.
+          profile = {
+            uid: firebaseUser.uid,
+            name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'User',
+            email: firebaseUser.email || '',
+            role: 'student',
+            avatarBg: '#FFD1DC',
+            createdAt: Date.now(),
+          };
+          await upsertProfile(profile);
+        }
+        setCurrentUserState(profile);
+
+        unsubWords = subscribeWords(setWords);
+        unsubStudents = subscribeStudents(setStudents);
+        unsubCategories = subscribeCategories(setCategories);
+        unsubStreak = subscribeStreak(profile.uid, remote => {
+          setStreakData(remote || getStoredStreakData(profile!.uid));
+        });
+
+        // Local browser notification for due reviews (best-effort, no network dependency)
+        if ('Notification' in window && Notification.permission === 'granted') {
+          const local = getStoredStreakData(profile.uid);
+          if (local.notificationsEnabled) {
+            // Notification count is computed once words arrive via subscribeWords above.
+          }
+        }
+      } catch (err) {
+        console.error('voc up: failed to load account data', err);
+      } finally {
+        setAuthChecked(true);
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      unsubWords?.();
+      unsubStudents?.();
+      unsubCategories?.();
+      unsubStreak?.();
+    };
   }, []);
 
-  const handleLogin = (user: UserProfile) => {
-    setCurrentUserState(user);
-    setActiveUser(user);
-    const sData = getStoredStreakData(user.uid);
-    setStreakData(sData);
-
-    // If a new student logged in, ensure they are in the students list
-    if (user.role === 'student') {
-      setStudents(prev => {
-        if (prev.some(s => s.uid === user.uid)) return prev;
-        const updated = [...prev, user];
-        saveStoredStudents(updated);
-        return updated;
-      });
-    }
-  };
-
-  const handleLogout = () => {
-    setCurrentUserState(null);
-    setActiveUser(null);
+  const handleLogout = async () => {
     setSelectedStudentId(null);
+    await signOut(auth);
   };
 
-  // Switch role on the fly for effortless testing
+  // Switch role on the fly for effortless testing — persists to the profile doc
   const handleToggleRole = () => {
     if (!currentUser) return;
     const nextRole = currentUser.role === 'teacher' ? 'student' : 'teacher';
@@ -127,8 +163,29 @@ export default function App() {
       role: nextRole,
     };
     setCurrentUserState(updated);
-    setActiveUser(updated);
+    upsertProfile(updated).catch(err => console.error('voc up: failed to update role', err));
   };
+
+  // Fire a local browser notification once when due words are detected for a
+  // student who has notifications enabled (best-effort, does not block sync).
+  const notifiedRef = React.useRef(false);
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'student') return;
+    if (!streakData.notificationsEnabled) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (notifiedRef.current) return;
+
+    const studentWords = words.filter(w => w.studentId === currentUser.uid || !w.studentId);
+    const dueCount = studentWords.filter(w => {
+      const srs = (w as any).srs;
+      return srs && srs.nextReviewDate <= Date.now();
+    }).length;
+
+    if (dueCount > 0) {
+      notifiedRef.current = true;
+      sendDailyReminderNotification(dueCount);
+    }
+  }, [currentUser, words, streakData.notificationsEnabled]);
 
   // Add phrases (English phrase counted as 1 card + Russian translation)
   const handleAddPhrases = (
@@ -145,40 +202,45 @@ export default function App() {
       createdAt: Date.now(),
     }));
 
-    const updated = [...newWords, ...words];
-    setWords(updated);
-    saveStoredWords(updated);
+    setWords(prev => [...newWords, ...prev]);
+    saveWordsBulk(newWords).catch(err => console.error('voc up: failed to save words', err));
   };
 
   // Delete a word
   const handleDeleteWord = (wordId: string) => {
-    const updated = words.filter(w => w.id !== wordId);
-    setWords(updated);
-    saveStoredWords(updated);
+    setWords(prev => prev.filter(w => w.id !== wordId));
+    deleteWordRemote(wordId).catch(err => console.error('voc up: failed to delete word', err));
   };
 
   // Update a word directly (for SRS Spaced Repetition reviews)
   const handleUpdateWord = (updatedWord: WordEntry) => {
-    const updated = words.map(w => (w.id === updatedWord.id ? updatedWord : w));
-    setWords(updated);
-    saveStoredWords(updated);
+    setWords(prev => prev.map(w => (w.id === updatedWord.id ? updatedWord : w)));
+    saveWord(updatedWord).catch(err => console.error('voc up: failed to update word', err));
   };
 
   // Update a word's category manually
   const handleUpdateWordCategory = (wordId: string, newCategory: string) => {
-    const updated = words.map(w => (w.id === wordId ? { ...w, cat: newCategory } : w));
-    setWords(updated);
-    saveStoredWords(updated);
+    let target: WordEntry | undefined;
+    setWords(prev =>
+      prev.map(w => {
+        if (w.id !== wordId) return w;
+        target = { ...w, cat: newCategory };
+        return target;
+      })
+    );
+    if (target) {
+      saveWord(target).catch(err => console.error('voc up: failed to update word category', err));
+    }
   };
 
   // Add Category
   const handleAddCategory = (category: Category) => {
-    const updated = [...categories, category];
-    setCategories(updated);
-    saveStoredCategories(updated);
+    setCategories(prev => [...prev, category]);
+    saveCategory(category).catch(err => console.error('voc up: failed to save category', err));
   };
 
-  // Add Student
+  // Add Student (teacher-created roster placeholder; the student gets full
+  // cross-device sync once they sign up themselves with the same email)
   const handleAddStudent = (name: string, email: string) => {
     const newStudent: UserProfile = {
       uid: `student-${Date.now()}`,
@@ -190,22 +252,24 @@ export default function App() {
       ],
       createdAt: Date.now(),
     };
-    const updated = [...students, newStudent];
-    setStudents(updated);
-    saveStoredStudents(updated);
+    setStudents(prev => [...prev, newStudent]);
+    upsertProfile(newStudent).catch(err => console.error('voc up: failed to add student', err));
   };
 
   // Complete Daily 7 Workout callback
   const handleCompleteDailyWorkout = (completedWordIds: string[]) => {
     const studentId = currentUser?.uid || 'guest';
-    const updatedStreak = recordDailyWorkoutCompletion(studentId, completedWordIds);
+    const { streakData: updatedStreak } = recordDailyWorkoutCompletion(studentId, completedWordIds);
     setStreakData(updatedStreak);
+    saveStreakRemote(studentId, updatedStreak).catch(err =>
+      console.error('voc up: failed to sync streak', err)
+    );
   };
 
   const handleUpdateStreakData = (data: StreakData) => {
     setStreakData(data);
     const studentId = currentUser?.uid || 'guest';
-    saveStoredStreakData(studentId, data);
+    saveStreakRemote(studentId, data).catch(err => console.error('voc up: failed to sync streak', err));
   };
 
   // Open Training Arena for either teacher or student
@@ -223,8 +287,19 @@ export default function App() {
     });
   };
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F5EE]">
+        <div className="flex items-center gap-2 text-[#1A1A1A]/60 font-bold text-sm uppercase tracking-wider">
+          <SmileyIcon size={24} color="#DFFF00" />
+          <span>Loading…</span>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
-    return <AuthView onLogin={handleLogin} />;
+    return <AuthView />;
   }
 
   return (
