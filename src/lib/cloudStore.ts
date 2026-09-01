@@ -7,6 +7,8 @@ import {
   deleteDoc,
   onSnapshot,
   writeBatch,
+  query,
+  where,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -41,6 +43,7 @@ export function subscribeStudents(cb: (students: UserProfile[]) => void): Unsubs
 }
 
 // ── Words ───────────────────────────────────────────────────────────────
+// Students only see their own words. Teacher sees all words.
 export async function seedWordsIfEmpty(): Promise<void> {
   const snap = await getDocs(wordsCol);
   if (!snap.empty) return;
@@ -49,7 +52,25 @@ export async function seedWordsIfEmpty(): Promise<void> {
   await batch.commit();
 }
 
-export function subscribeWords(cb: (words: WordEntry[]) => void): Unsubscribe {
+/**
+ * Subscribe to words.
+ * - If `role` is 'student' and `uid` is provided, only that student's words
+ *   are fetched (saves reads, keeps student cabinets private).
+ * - If `role` is 'teacher', all words are fetched.
+ */
+export function subscribeWords(
+  cb: (words: WordEntry[]) => void,
+  role?: string,
+  uid?: string
+): Unsubscribe {
+  if (role === 'student' && uid) {
+    // Student: only their own words
+    const q = query(wordsCol, where('studentId', '==', uid));
+    return onSnapshot(q, snapshot => {
+      cb(snapshot.docs.map(d => d.data() as WordEntry));
+    });
+  }
+  // Teacher (or fallback): all words
   return onSnapshot(wordsCol, snapshot => {
     cb(snapshot.docs.map(d => d.data() as WordEntry));
   });

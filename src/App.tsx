@@ -119,7 +119,7 @@ export default function App() {
         }
         setCurrentUserState(profile);
 
-        unsubWords = subscribeWords(setWords);
+        unsubWords = subscribeWords(setWords, profile.role, profile.uid);
         unsubStudents = subscribeStudents(setStudents);
         unsubCategories = subscribeCategories(setCategories);
         unsubStreak = subscribeStreak(profile.uid, remote => {
