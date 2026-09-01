@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   updateProfile,
+  sendPasswordResetEmail,
 } from 'firebase/auth';
 import { UserRole } from '../types';
 import { SmileyIcon } from './SmileyIcon';
@@ -36,11 +37,13 @@ export const AuthView: React.FC<AuthViewProps> = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfo('');
 
     if (!email.trim() || !password.trim()) {
       setError('Please fill in all required fields.');
@@ -76,8 +79,27 @@ export const AuthView: React.FC<AuthViewProps> = () => {
     }
   };
 
+  const handleResetPassword = async () => {
+    setError('');
+    setInfo('');
+    if (!email.trim()) {
+      setError('Введите email, чтобы сбросить пароль.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setInfo('Письмо для сброса пароля отправлено на ' + email.trim() + '. Проверьте почту.');
+    } catch (err: any) {
+      setError(firebaseErrorMessage(err));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleDemo = async (demoRole: UserRole) => {
     setError('');
+    setInfo('');
     setIsSubmitting(true);
     const demoEmail = demoRole === 'teacher' ? 'demo-teacher@vocup.io' : 'demo-student@vocup.io';
     const demoPassword = 'vocup-demo-2026';
@@ -220,48 +242,44 @@ export const AuthView: React.FC<AuthViewProps> = () => {
                   onClick={() => setRole('teacher')}
                   className={`py-2.5 px-3 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
                     role === 'teacher'
-                      ? 'bg-[#DFFF00] text-[#1A1A1A] neo-border-thin neo-shadow-sm ring-2 ring-[#1A1A1A]'
-                      : 'bg-transparent text-[#1A1A1A] hover:bg-[#F6F5EE]'
+                      ? 'bg-[#DFFF00] text-[#1A1A1A] neo-border-thin neo-shadow-sm'
+                      : 'text-[#1A1A1A]/70 hover:text-[#1A1A1A]'
                   }`}
                 >
-                  <GraduationCap className="w-4 h-4" />
+                  <GraduationCap className="w-3.5 h-3.5" />
                   <span>I am a Teacher</span>
                 </button>
               </div>
             </div>
 
-            {/* Sign in / Sign up Tabs */}
-            <div className="flex border-b border-[#1A1A1A]/15 mb-5 text-xs font-extrabold uppercase tracking-wider">
+            {/* Sign In / Sign Up Tab Toggle */}
+            <div className="flex gap-2 mb-5 p-1 bg-[#FAF8F5] rounded-xl neo-border-thin">
               <button
                 type="button"
-                onClick={() => setTab('signup')}
-                className={`flex-1 pb-2.5 text-center transition-all ${
-                  tab === 'signup'
-                    ? 'border-b-2 border-[#1A1A1A] text-[#1A1A1A]'
-                    : 'text-[#1A1A1A]/40 hover:text-[#1A1A1A]'
-                }`}
-              >
-                Create Account
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('signin')}
-                className={`flex-1 pb-2.5 text-center transition-all ${
-                  tab === 'signin'
-                    ? 'border-b-2 border-[#1A1A1A] text-[#1A1A1A]'
-                    : 'text-[#1A1A1A]/40 hover:text-[#1A1A1A]'
+                onClick={() => { setTab('signin'); setError(''); setInfo(''); }}
+                className={`flex-1 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
+                  tab === 'signin' ? 'bg-[#1A1A1A] text-white' : 'text-[#1A1A1A]/60'
                 }`}
               >
                 Sign In
               </button>
+              <button
+                type="button"
+                onClick={() => { setTab('signup'); setError(''); setInfo(''); }}
+                className={`flex-1 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
+                  tab === 'signup' ? 'bg-[#1A1A1A] text-white' : 'text-[#1A1A1A]/60'
+                }`}
+              >
+                Sign Up
+              </button>
             </div>
 
-            {/* Form */}
-            <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Auth Form */}
+            <form onSubmit={handleSubmit} className="space-y-3.5">
               {tab === 'signup' && (
                 <div>
                   <label className="text-[11px] font-bold uppercase tracking-wider text-[#1A1A1A]/60 block mb-1">
-                    Your Full Name
+                    Your Name
                   </label>
                   <input
                     type="text"
@@ -308,6 +326,12 @@ export const AuthView: React.FC<AuthViewProps> = () => {
                 </div>
               )}
 
+              {info && (
+                <div className="p-2.5 bg-[#C7F9CC] text-green-900 text-xs font-bold rounded-xl neo-border-thin">
+                  {info}
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -316,6 +340,17 @@ export const AuthView: React.FC<AuthViewProps> = () => {
                 <span>{isSubmitting ? 'Connecting…' : tab === 'signup' ? `Join as ${role}` : 'Enter Studio'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
+
+              {tab === 'signin' && (
+                <button
+                  type="button"
+                  onClick={handleResetPassword}
+                  disabled={isSubmitting}
+                  className="w-full text-center text-xs font-semibold text-[#1A1A1A]/60 hover:text-[#1A1A1A] underline underline-offset-2 mt-1 disabled:opacity-60"
+                >
+                  Забыли пароль?
+                </button>
+              )}
             </form>
 
             {/* Quick Demo Logins for Instant Exploring */}
